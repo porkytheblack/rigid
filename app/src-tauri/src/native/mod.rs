@@ -150,6 +150,12 @@ pub enum CaptureError {
     WindowNotFound(u32),
     #[error("Display not found: {0}")]
     DisplayNotFound(u32),
+    #[error("Camera permission not determined - request permission first")]
+    PermissionNotDetermined,
+    #[error("Camera permission denied - enable in System Settings > Privacy & Security > Camera")]
+    PermissionDenied,
+    #[error("Camera permission restricted by system policy")]
+    PermissionRestricted,
     #[error("Platform not supported")]
     PlatformNotSupported,
     #[error("Unknown error: {0}")]
@@ -169,6 +175,9 @@ impl CaptureError {
             6 => CaptureError::ScreenshotFailed("Native screenshot error".into()),
             7 => CaptureError::WindowNotFound(0),
             8 => CaptureError::DisplayNotFound(0),
+            9 => CaptureError::PermissionNotDetermined,
+            10 => CaptureError::PermissionDenied,
+            11 => CaptureError::PermissionRestricted,
             _ => CaptureError::Unknown(code),
         }
     }

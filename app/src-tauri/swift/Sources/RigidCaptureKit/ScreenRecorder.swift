@@ -70,6 +70,9 @@ class ScreenRecorder: NSObject {
 
     var isRecording: Bool { _isRecording }
 
+    /// Called when the stream stops unexpectedly due to an error
+    var onStreamError: ((Error) -> Void)?
+
     var recordingDurationMs: Int64 {
         guard let startDate = recordingStartDate else { return 0 }
         return Int64(Date().timeIntervalSince(startDate) * 1000)
@@ -102,7 +105,7 @@ class ScreenRecorder: NSObject {
         streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(configuration.fps))
 
         // Buffer frames to prevent drops during encoding spikes
-        streamConfig.queueDepth = 8
+        streamConfig.queueDepth = 15
 
         // Capture settings
         streamConfig.showsCursor = configuration.captureCursor
@@ -277,7 +280,32 @@ class ScreenRecorder: NSObject {
 extension ScreenRecorder: SCStreamDelegate {
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         print("ScreenRecorder: Stream stopped with error: \(error.localizedDescription)")
+        guard _isRecording else { return }
         _isRecording = false
+
+        // Finalize the asset writer to salvage any recorded content
+        videoInput?.markAsFinished()
+        audioInput?.markAsFinished()
+
+        if let writer = assetWriter, writer.status == .writing {
+            let semaphore = DispatchSemaphore(value: 0)
+            writer.finishWriting {
+                print("ScreenRecorder: Emergency finishWriting completed, status: \(writer.status.rawValue)")
+                semaphore.signal()
+            }
+            // Wait up to 5 seconds for finalization
+            _ = semaphore.wait(timeout: .now() + 5.0)
+        }
+
+        // Cleanup
+        self.stream = nil
+        assetWriter = nil
+        videoInput = nil
+        audioInput = nil
+        pixelBufferAdaptor = nil
+
+        // Notify via callback
+        onStreamError?(error)
     }
 }
 

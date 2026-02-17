@@ -100,6 +100,7 @@ extern "C" {
     fn rigid_capture_stop_recording(handle: RigidCaptureHandle) -> c_int;
     fn rigid_capture_cancel_recording(handle: RigidCaptureHandle) -> c_int;
     fn rigid_capture_is_recording(handle: RigidCaptureHandle) -> bool;
+    fn rigid_capture_did_stream_stop(handle: RigidCaptureHandle) -> bool;
     fn rigid_capture_get_recording_duration_ms(handle: RigidCaptureHandle) -> i64;
 
     fn rigid_capture_screenshot_window(
@@ -146,9 +147,9 @@ extern "C" {
 
     // Permission functions
     fn rigid_check_camera_permission() -> c_int;
-    fn rigid_request_camera_permission();
+    fn rigid_request_camera_permission() -> bool;
     fn rigid_check_microphone_permission() -> c_int;
-    fn rigid_request_microphone_permission();
+    fn rigid_request_microphone_permission() -> bool;
 }
 
 /// Safe wrapper around the native ScreenCaptureKit engine
@@ -364,6 +365,11 @@ impl NativeCaptureEngine {
     /// Check if currently recording
     pub fn is_recording(&self) -> bool {
         unsafe { rigid_capture_is_recording(self.handle) }
+    }
+
+    /// Check if the stream stopped unexpectedly (returns true once then resets)
+    pub fn did_stream_stop(&self) -> bool {
+        unsafe { rigid_capture_did_stream_stop(self.handle) }
     }
 
     /// Get current recording duration in milliseconds
@@ -637,7 +643,8 @@ pub fn check_camera_permission() -> PermissionStatus {
 }
 
 /// Request camera permission (triggers system dialog if not determined)
-pub fn request_camera_permission() {
+/// Returns true if permission was granted, false otherwise
+pub fn request_camera_permission() -> bool {
     unsafe { rigid_request_camera_permission() }
 }
 
@@ -648,7 +655,8 @@ pub fn check_microphone_permission() -> PermissionStatus {
 }
 
 /// Request microphone permission (triggers system dialog if not determined)
-pub fn request_microphone_permission() {
+/// Returns true if permission was granted, false otherwise
+pub fn request_microphone_permission() -> bool {
     unsafe { rigid_request_microphone_permission() }
 }
 

@@ -2,6 +2,7 @@
 
 import { RigidCharacterMini } from "@/components/ui/rigid-character";
 import { useActionNotesStore, useRecordingsStore } from "@/lib/stores";
+import { nativeCapture } from "@/lib/tauri/commands";
 import { Square, StickyNote } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -36,6 +37,25 @@ export function RecordingIndicator() {
 
     return () => clearInterval(interval);
   }, [isRecording]);
+
+  // Health check: detect when native backend recording stops unexpectedly
+  useEffect(() => {
+    if (!isRecording) return;
+
+    const healthCheck = setInterval(async () => {
+      try {
+        const stopped = await nativeCapture.didStreamStop();
+        if (stopped) {
+          console.warn("Recording stream stopped unexpectedly on backend, syncing state...");
+          await stopRecording();
+        }
+      } catch {
+        // Ignore errors during health check
+      }
+    }, 3000);
+
+    return () => clearInterval(healthCheck);
+  }, [isRecording, stopRecording]);
 
   if (!isRecording) {
     return null;

@@ -1257,14 +1257,19 @@ pub async fn check_camera_permission() -> Result<String, RigidError> {
 }
 
 /// Request camera permission (shows system dialog if not determined)
+/// Returns true if permission was granted
 #[tauri::command]
-pub async fn request_camera_permission() -> Result<(), RigidError> {
+pub async fn request_camera_permission() -> Result<bool, RigidError> {
     #[cfg(target_os = "macos")]
     {
         use crate::native::request_camera_permission as native_request;
-        native_request();
+        return Ok(native_request());
     }
-    Ok(())
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(true)
+    }
 }
 
 /// Check microphone permission status
@@ -1291,14 +1296,19 @@ pub async fn check_microphone_permission() -> Result<String, RigidError> {
 }
 
 /// Request microphone permission (shows system dialog if not determined)
+/// Returns true if permission was granted
 #[tauri::command]
-pub async fn request_microphone_permission() -> Result<(), RigidError> {
+pub async fn request_microphone_permission() -> Result<bool, RigidError> {
     #[cfg(target_os = "macos")]
     {
         use crate::native::request_microphone_permission as native_request;
-        native_request();
+        return Ok(native_request());
     }
-    Ok(())
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(true)
+    }
 }
 
 /// List all windows using native ScreenCaptureKit
@@ -1601,6 +1611,21 @@ pub async fn is_native_recording(
     let engine_guard = native_state.engine.lock().unwrap();
     if let Some(ref engine) = *engine_guard {
         Ok(engine.is_recording())
+    } else {
+        Ok(false)
+    }
+}
+
+/// Check if the native recording stream stopped unexpectedly
+/// Returns true once per unexpected stop (flag resets after read)
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn did_native_stream_stop(
+    native_state: State<'_, NativeCaptureState>,
+) -> Result<bool, RigidError> {
+    let engine_guard = native_state.engine.lock().unwrap();
+    if let Some(ref engine) = *engine_guard {
+        Ok(engine.did_stream_stop())
     } else {
         Ok(false)
     }

@@ -378,13 +378,13 @@ export const capture = {
     invoke<string>('check_camera_permission'),
 
   requestCameraPermission: () =>
-    invoke<void>('request_camera_permission'),
+    invoke<boolean>('request_camera_permission'),
 
   checkMicrophonePermission: () =>
     invoke<string>('check_microphone_permission'),
 
   requestMicrophonePermission: () =>
-    invoke<void>('request_microphone_permission'),
+    invoke<boolean>('request_microphone_permission'),
 };
 
 // Issue commands
@@ -978,6 +978,9 @@ const nativeCaptureRaw = {
   isRecording: () =>
     invoke<boolean>('is_native_recording'),
 
+  didStreamStop: () =>
+    invoke<boolean>('did_native_stream_stop'),
+
   getRecordingId: () =>
     invoke<string | null>('get_native_recording_id'),
 
@@ -1203,6 +1206,21 @@ export const nativeCapture = {
       }
     }
     return capture.isRecording();
+  },
+
+  /**
+   * Check if the native recording stream stopped unexpectedly.
+   * Returns true once per unexpected stop (flag resets after read).
+   */
+  didStreamStop: async (): Promise<boolean> => {
+    if (await isMacOS()) {
+      try {
+        return await nativeCaptureRaw.didStreamStop();
+      } catch {
+        return false;
+      }
+    }
+    return false;
   },
 
   /**
