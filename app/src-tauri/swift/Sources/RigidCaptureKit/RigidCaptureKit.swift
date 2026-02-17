@@ -10,6 +10,9 @@ class CaptureEngine {
     private var screenRecorder: ScreenRecorder?
     private let lock = NSLock()
 
+    /// Set to true when the stream stops unexpectedly due to an error
+    private var _streamDidStop: Bool = false
+
     var isRecording: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -22,6 +25,15 @@ class CaptureEngine {
         return screenRecorder?.recordingDurationMs ?? 0
     }
 
+    /// Returns true if the stream stopped unexpectedly (and resets the flag)
+    var didStreamStopUnexpectedly: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let stopped = _streamDidStop
+        _streamDidStop = false
+        return stopped
+    }
+
     func startRecording(
         filter: SCContentFilter,
         outputPath: URL,
@@ -32,12 +44,24 @@ class CaptureEngine {
             lock.unlock()
             throw CaptureEngineError.alreadyRecording
         }
+        _streamDidStop = false
 
         let recorder = ScreenRecorder(
             filter: filter,
             outputPath: outputPath,
             configuration: config
         )
+
+        // Listen for unexpected stream stops
+        recorder.onStreamError = { [weak self] error in
+            guard let self = self else { return }
+            self.lock.lock()
+            self._streamDidStop = true
+            self.screenRecorder = nil
+            self.lock.unlock()
+            print("CaptureEngine: Stream stopped unexpectedly: \(error.localizedDescription)")
+        }
+
         screenRecorder = recorder
         lock.unlock()
 
@@ -502,6 +526,22 @@ public func rigidCaptureIsRecording(_ handle: UnsafeMutableRawPointer?) -> Bool 
     return engine.isRecording
 }
 
+/// Check if the stream stopped unexpectedly (e.g. display sleep, permission revoked)
+/// Returns true once and resets the flag
+@_cdecl("rigid_capture_did_stream_stop")
+public func rigidCaptureDidStreamStop(_ handle: UnsafeMutableRawPointer?) -> Bool {
+    guard #available(macOS 12.3, *) else {
+        return false
+    }
+
+    guard let handle = handle else {
+        return false
+    }
+
+    let engine = Unmanaged<CaptureEngine>.fromOpaque(handle).takeUnretainedValue()
+    return engine.didStreamStopUnexpectedly
+}
+
 @_cdecl("rigid_capture_get_recording_duration_ms")
 public func rigidCaptureGetRecordingDurationMs(_ handle: UnsafeMutableRawPointer?) -> Int64 {
     guard #available(macOS 12.3, *) else {
@@ -780,6 +820,15 @@ public func rigidWebcamStartRecording(
         try recorder.start()
         globalWebcamRecorder = recorder
         return 0 // Success
+    } catch WebcamRecorderError.permissionNotDetermined {
+        print("WebcamRecorder: Failed to start: permission not determined")
+        return 9 // RIGID_ERROR_PERMISSION_NOT_DETERMINED
+    } catch WebcamRecorderError.permissionDenied {
+        print("WebcamRecorder: Failed to start: permission denied")
+        return 10 // RIGID_ERROR_PERMISSION_DENIED
+    } catch WebcamRecorderError.permissionRestricted {
+        print("WebcamRecorder: Failed to start: permission restricted")
+        return 11 // RIGID_ERROR_PERMISSION_RESTRICTED
     } catch {
         print("WebcamRecorder: Failed to start: \(error)")
         return 3 // Recording failed
@@ -848,19 +897,29 @@ public func rigidCheckCameraPermission() -> Int32 {
 
 /// Request camera permission
 /// Triggers the system permission dialog if not yet determined
-/// Returns immediately - check permission status after to see result
+/// Blocks until the user responds and returns whether permission was granted
+/// IMPORTANT: Must be called from a background thread (not main thread)
 @_cdecl("rigid_request_camera_permission")
-public func rigidRequestCameraPermission() {
+public func rigidRequestCameraPermission() -> Bool {
     let status = AVCaptureDevice.authorizationStatus(for: .video)
     print("RigidCaptureKit: Camera permission status before request: \(status.rawValue)")
 
     if status == .notDetermined {
         print("RigidCaptureKit: Requesting camera permission...")
+        let semaphore = DispatchSemaphore(value: 0)
+        var result = false
         AVCaptureDevice.requestAccess(for: .video) { granted in
+            result = granted
             print("RigidCaptureKit: Camera permission request result: \(granted)")
+            semaphore.signal()
         }
+        // Safe: this C function is called from Tauri's async runtime (background thread)
+        semaphore.wait()
+        return result
     } else {
+        let authorized = status == .authorized
         print("RigidCaptureKit: Camera permission already determined: \(status.rawValue)")
+        return authorized
     }
 }
 
@@ -873,18 +932,28 @@ public func rigidCheckMicrophonePermission() -> Int32 {
 }
 
 /// Request microphone permission
+/// Blocks until the user responds and returns whether permission was granted
+/// IMPORTANT: Must be called from a background thread (not main thread)
 @_cdecl("rigid_request_microphone_permission")
-public func rigidRequestMicrophonePermission() {
+public func rigidRequestMicrophonePermission() -> Bool {
     let status = AVCaptureDevice.authorizationStatus(for: .audio)
     print("RigidCaptureKit: Microphone permission status before request: \(status.rawValue)")
 
     if status == .notDetermined {
         print("RigidCaptureKit: Requesting microphone permission...")
+        let semaphore = DispatchSemaphore(value: 0)
+        var result = false
         AVCaptureDevice.requestAccess(for: .audio) { granted in
+            result = granted
             print("RigidCaptureKit: Microphone permission request result: \(granted)")
+            semaphore.signal()
         }
+        semaphore.wait()
+        return result
     } else {
+        let authorized = status == .authorized
         print("RigidCaptureKit: Microphone permission already determined: \(status.rawValue)")
+        return authorized
     }
 }
 

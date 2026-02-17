@@ -323,13 +323,9 @@ export function DemoView({ appId, demoId, initialTab }: DemoViewProps) {
         console.log("Camera permission status:", cameraStatus);
 
         if (cameraStatus === "not_determined") {
-          // Request permission - this should show system dialog
-          await captureCommands.requestCameraPermission();
-          // Give the system dialog time to process - increased for Windows users
-          await new Promise(resolve => setTimeout(resolve, 2000));
-          // Check again
-          const newStatus = await captureCommands.checkCameraPermission();
-          if (newStatus === "denied" || newStatus === "restricted") {
+          // Request permission — blocks until user responds to system dialog
+          const granted = await captureCommands.requestCameraPermission();
+          if (!granted) {
             // Permission denied - open settings
             await captureCommands.openPrivacySettings("camera");
             return;
@@ -340,17 +336,12 @@ export function DemoView({ appId, demoId, initialTab }: DemoViewProps) {
           return;
         }
 
-        // Add delay before requesting microphone permission
-        // This gives the user time to process one dialog at a time
-        await new Promise(resolve => setTimeout(resolve, 1500));
-
         // Also check microphone if needed
         const micStatus = await captureCommands.checkMicrophonePermission();
         console.log("Microphone permission status:", micStatus);
         if (micStatus === "not_determined") {
+          // Blocks until user responds to system dialog
           await captureCommands.requestMicrophonePermission();
-          // Give the system dialog time to process
-          await new Promise(resolve => setTimeout(resolve, 2000));
         }
       } catch (err) {
         console.error("Error checking camera permission:", err);

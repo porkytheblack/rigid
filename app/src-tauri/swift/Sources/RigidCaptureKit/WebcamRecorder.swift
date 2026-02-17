@@ -73,26 +73,16 @@ class WebcamRecorder: NSObject {
 
         switch cameraAuthStatus {
         case .notDetermined:
-            print("WebcamRecorder: Camera access not determined - requesting...")
-            // Request access synchronously by waiting
-            let semaphore = DispatchSemaphore(value: 0)
-            var granted = false
-            AVCaptureDevice.requestAccess(for: .video) { result in
-                granted = result
-                print("WebcamRecorder: Camera access request result: \(result)")
-                semaphore.signal()
-            }
-            semaphore.wait()
-            if !granted {
-                print("WebcamRecorder: Camera access denied by user")
-                throw WebcamRecorderError.noVideoDevice
-            }
+            // Do NOT request permission here — it causes a deadlock if called on the main thread.
+            // The caller must request permission via rigid_request_camera_permission() first.
+            print("WebcamRecorder: Camera access not determined - caller must request permission before starting")
+            throw WebcamRecorderError.permissionNotDetermined
         case .restricted:
             print("WebcamRecorder: Camera access restricted")
-            throw WebcamRecorderError.noVideoDevice
+            throw WebcamRecorderError.permissionRestricted
         case .denied:
             print("WebcamRecorder: Camera access denied - user needs to enable in System Settings > Privacy & Security > Camera")
-            throw WebcamRecorderError.noVideoDevice
+            throw WebcamRecorderError.permissionDenied
         case .authorized:
             print("WebcamRecorder: Camera access authorized")
         @unknown default:
@@ -104,11 +94,8 @@ class WebcamRecorder: NSObject {
             let micAuthStatus = AVCaptureDevice.authorizationStatus(for: .audio)
             print("WebcamRecorder: Microphone authorization status: \(micAuthStatus.rawValue)")
             if micAuthStatus == .notDetermined {
-                let semaphore = DispatchSemaphore(value: 0)
-                AVCaptureDevice.requestAccess(for: .audio) { _ in
-                    semaphore.signal()
-                }
-                semaphore.wait()
+                print("WebcamRecorder: Microphone access not determined - caller must request permission before starting")
+                // Continue without audio rather than deadlocking
             }
         }
 
@@ -225,9 +212,24 @@ class WebcamRecorder: NSObject {
             forName: .AVCaptureSessionRuntimeError,
             object: session,
             queue: .main
-        ) { notification in
+        ) { [weak self] notification in
+            guard let self = self else { return }
             if let error = notification.userInfo?[AVCaptureSessionErrorKey] as? Error {
                 print("WebcamRecorder: Session runtime error: \(error.localizedDescription)")
+            }
+            // Runtime error kills the session — finalize the asset writer to salvage content
+            if self._isRecording {
+                print("WebcamRecorder: Runtime error while recording, finalizing...")
+                self._isRecording = false
+                self.writerQueue.async {
+                    self.videoInput?.markAsFinished()
+                    self.audioInput?.markAsFinished()
+                    if let writer = self.assetWriter, writer.status == .writing {
+                        let sem = DispatchSemaphore(value: 0)
+                        writer.finishWriting { sem.signal() }
+                        _ = sem.wait(timeout: .now() + 5.0)
+                    }
+                }
             }
         }
 
@@ -235,8 +237,23 @@ class WebcamRecorder: NSObject {
             forName: .AVCaptureSessionWasInterrupted,
             object: session,
             queue: .main
-        ) { notification in
+        ) { [weak self] notification in
+            guard let self = self else { return }
             print("WebcamRecorder: Session was interrupted")
+            // Session interrupted (e.g. another app took the camera) — finalize
+            if self._isRecording {
+                print("WebcamRecorder: Interrupted while recording, finalizing...")
+                self._isRecording = false
+                self.writerQueue.async {
+                    self.videoInput?.markAsFinished()
+                    self.audioInput?.markAsFinished()
+                    if let writer = self.assetWriter, writer.status == .writing {
+                        let sem = DispatchSemaphore(value: 0)
+                        writer.finishWriting { sem.signal() }
+                        _ = sem.wait(timeout: .now() + 5.0)
+                    }
+                }
+            }
         }
 
         NotificationCenter.default.addObserver(
@@ -259,17 +276,17 @@ class WebcamRecorder: NSObject {
         _isRecording = true
         recordingStartDate = Date()
 
-        // Start the capture session on the main thread (required for proper delegate callbacks)
-        // AVCaptureSession.startRunning() must be called from a thread with a run loop
+        // Start the capture session on videoQueue to avoid blocking the main thread.
+        // AVCaptureSession.startRunning() is a blocking call and can take several seconds
+        // with Continuity Camera or slow USB cameras — blocking main thread freezes the UI.
         print("WebcamRecorder: Starting capture session...")
 
-        if Thread.isMainThread {
+        let startSemaphore = DispatchSemaphore(value: 0)
+        videoQueue.async {
             session.startRunning()
-        } else {
-            DispatchQueue.main.sync {
-                session.startRunning()
-            }
+            startSemaphore.signal()
         }
+        startSemaphore.wait()
 
         // Wait a brief moment for camera to warm up and first frames to arrive
         Thread.sleep(forTimeInterval: 0.5)
@@ -547,6 +564,9 @@ enum WebcamRecorderError: Error {
     case cannotAddVideoOutput
     case cannotAddAudioOutput
     case writerFailed
+    case permissionNotDetermined
+    case permissionDenied
+    case permissionRestricted
 }
 
 // MARK: - Audio Device Enumeration

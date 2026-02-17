@@ -191,6 +191,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             commands::is_native_recording,
             #[cfg(target_os = "macos")]
+            commands::did_native_stream_stop,
+            #[cfg(target_os = "macos")]
             commands::get_native_recording_id,
             #[cfg(target_os = "macos")]
             commands::get_native_recording_duration,
